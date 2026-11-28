@@ -6945,6 +6945,8 @@ end
 
         local HasViewport = Config.Model ~= nil
         local scaleQueued = false
+        local measured
+        local lastWidth
         local UpdateScale = function()
             local titleVisible = BlockText.Text ~= ""
             BlockText.Visible = titleVisible
@@ -6957,13 +6959,25 @@ end
                 ancestor = ancestor.Parent
             end
             local width = math.max(Paragraph.AbsoluteSize.X / math.max(scale, 0.001), 1)
-            if width <= 1 then return end
+            -- Hidden/collapsed sections can briefly have no usable text width.
+            -- Never ask the native text layouter to wrap into a one-pixel column.
+            if width ~= width or width == math.huge or width < 64 then return end
+            width = math.clamp(math.floor(width), 64, 4096)
+            local signature = {width, BlockText.Text, DescriptionText.Text,
+                BlockText.TextSize, DescriptionText.TextSize, BlockText.Font, DescriptionText.Font}
+            if measured then
+                local same = true
+                for index, value in ipairs(signature) do
+                    if measured[index] ~= value then same = false break end
+                end
+                if same then return end
+            end
             local titleHeight = titleVisible and math.ceil(TextService:GetTextSize(
                 BlockText.Text:gsub("<[^>]*>", ""), BlockText.TextSize, BlockText.Font,
-                Vector2.new(math.max(width - 50, 1), math.huge)).Y) or 0
+                Vector2.new(math.max(width - 50, 32), 16384)).Y) or 0
             local contentHeight = DescriptionText.Text ~= "" and math.ceil(TextService:GetTextSize(
                 DescriptionText.Text:gsub("<[^>]*>", ""), DescriptionText.TextSize, DescriptionText.Font,
-                Vector2.new(math.max(width - 24, 1), math.huge)).Y) or 0
+                Vector2.new(math.max(width - 24, 32), 16384)).Y) or 0
             BlockText.AnchorPoint = Vector2.new(0, 0)
             BlockText.Position = UDim2.fromOffset(12, 6)
             BlockText.Size = UDim2.new(1, -50, 0, titleHeight)
@@ -6974,19 +6988,26 @@ end
             local height = math.max(top + contentHeight + 8, HasViewport and 50 or 24)
             -- Discard cached section fill height before its content layout updates.
             Parent:SetAttribute('Height', nil)
-            Paragraph.Size = UDim2.new(1, -1, 0, height)
+            local size = UDim2.new(1, -1, 0, height)
+            if Paragraph.Size ~= size then Paragraph.Size = size end
+            measured = signature
         end
         local RequestScale = function()
             if scaleQueued then return end
             scaleQueued = true
-            task.defer(function()
+            task.delay(0, function()
                 scaleQueued = false
                 if Paragraph.Parent then UpdateScale() end
             end)
         end
-        Paragraph:GetPropertyChangedSignal('AbsoluteSize'):Connect(RequestScale)
+        Paragraph:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
+            local width = Paragraph.AbsoluteSize.X
+            if width == lastWidth then return end
+            lastWidth = width
+            RequestScale()
+        end)
         for _, label in ipairs({BlockText, DescriptionText}) do
-            for _, property in ipairs({'Text', 'TextSize', 'Font', 'TextBounds'}) do
+            for _, property in ipairs({'Text', 'TextSize', 'Font'}) do
                 label:GetPropertyChangedSignal(property):Connect(RequestScale)
             end
         end
@@ -6999,21 +7020,21 @@ function Args:SetTitle(title)
 		local key = tostring(_targetLoc) .. "|" .. title
 		if _translationCache[key] then
 			BlockText.Text = _translationCache[key]
-			UpdateScale()
+			RequestScale()
 		else
 			BlockText.Text = title
-			UpdateScale()
+			RequestScale()
 			task.spawn(function()
 				local result = GetTranslationSync(title, _targetLoc)
 				if result ~= title then
 					BlockText.Text = result
-					UpdateScale()
+					RequestScale()
 				end
 			end)
 		end
 	else
 		BlockText.Text = title;
-		UpdateScale();
+		RequestScale();
 	end
 end;
 
@@ -7022,21 +7043,21 @@ function Args:SetContent(content)
 		local key = tostring(_targetLoc) .. "|" .. content
 		if _translationCache[key] then
 			DescriptionText.Text = _translationCache[key]
-			UpdateScale()
+			RequestScale()
 		else
 			DescriptionText.Text = content
-			UpdateScale()
+			RequestScale()
 			task.spawn(function()
 				local result = GetTranslationSync(content, _targetLoc)
 				if result ~= content then
 					DescriptionText.Text = result
-					UpdateScale()
+					RequestScale()
 				end
 			end)
 		end
 	else
 		DescriptionText.Text = content;
-		UpdateScale();
+		RequestScale();
 	end
 end;
 
