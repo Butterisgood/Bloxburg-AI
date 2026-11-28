@@ -8966,6 +8966,49 @@ function Compkiller.new(Config : Window)
 		Notify = Compkiller.newNotify()
 	};
 
+	-- Public tab navigation uses the same signals as the sidebar buttons.
+	function WindowArgs:SelectTab(tab)
+		local selected
+		for _, entry in ipairs(self.Tabs) do
+			if entry.Handle == tab then selected = entry break end
+		end
+		if not selected or not selected.Root.Parent or selected.Hidden or selected.Root.Visible == false then return false end
+		self.SelectedTab = selected.Root
+		for _, entry in ipairs(self.Tabs) do
+			entry.Remote:Fire(self.IsOpen and entry == selected)
+		end
+		return true
+	end
+
+	-- Hide a sidebar entry and its content without losing the registered controls.
+	-- Selecting a hidden tab is rejected; a hidden active panel selects a fallback.
+	function WindowArgs:SetTabVisible(tab, visible, fallback)
+		local selected
+		for _, entry in ipairs(self.Tabs) do
+			if entry.Handle == tab then selected = entry break end
+		end
+		if not selected or not selected.Root.Parent then return false end
+		visible = visible == true
+		if selected.Hidden == not visible and selected.Root.Visible == visible then return true end
+		selected.Hidden = not visible
+		selected.Root.Visible = visible
+		if not visible then
+			selected.Remote:Fire(false)
+			if self.SelectedTab == selected.Root then
+				self.SelectedTab = nil
+				if not self:SelectTab(fallback) then
+					for _, entry in ipairs(self.Tabs) do
+						if not entry.Hidden and entry.Root.Parent and entry.Root.Visible ~= false then
+							self:SelectTab(entry.Handle)
+							break
+						end
+					end
+				end
+			end
+		end
+		return true
+	end
+
 	WindowArgs.Username = LocalPlayer.Name;
 
 	if Compkiller:_IsMobile() then
@@ -9774,6 +9817,7 @@ function Compkiller.new(Config : Window)
 		end;
 
 		table.insert(WindowArgs.Tabs , {
+			Handle = TabArgs,
 			Root = TabButton,
 			Remote = TabOpenSignal
 		});
@@ -9853,13 +9897,7 @@ function Compkiller.new(Config : Window)
 		end);
 
 		Compkiller:_Input(TabButton,function()
-			for i,v in next, WindowArgs.Tabs do
-				if v.Root == TabButton then
-					v.Remote:Fire(true);
-				else
-					v.Remote:Fire(false);
-				end;
-			end;
+			WindowArgs:SelectTab(TabArgs);
 		end);
 
 		function TabArgs:DrawTab(TabConfig : TabConfig) -- Internal Tab
@@ -10634,6 +10672,7 @@ function Compkiller.new(Config : Window)
 		end;
 
 		table.insert(WindowArgs.Tabs , {
+			Handle = TabArgs,
 			Root = TabButton,
 			Remote = TabOpenSignal
 		});
@@ -10713,13 +10752,7 @@ function Compkiller.new(Config : Window)
 		end);
 
 		Compkiller:_Input(TabButton,function()
-			for i,v in next, WindowArgs.Tabs do
-				if v.Root == TabButton then
-					v.Remote:Fire(true);
-				else
-					v.Remote:Fire(false);
-				end;
-			end;
+			WindowArgs:SelectTab(TabArgs);
 		end);
 
 		function TabArgs:_DrawConfig()
@@ -11625,6 +11658,7 @@ function Compkiller.new(Config : Window)
 			end;
 
 			table.insert(WindowArgs.Tabs , {
+				Handle = TabArgs,
 				Root = TabButton,
 				Remote = TabOpenSignal
 			});
@@ -11704,13 +11738,7 @@ function Compkiller.new(Config : Window)
 			end);
 
 			Compkiller:_Input(TabButton,function()
-				for i,v in next, WindowArgs.Tabs do
-					if v.Root == TabButton then
-						v.Remote:Fire(true);
-					else
-						v.Remote:Fire(false);
-					end;
-				end;
+				WindowArgs:SelectTab(TabArgs);
 			end);
 		end;
 
@@ -12321,7 +12349,7 @@ function Compkiller.new(Config : Window)
 
 			if Value then
 				for i,v in next , WindowArgs.Tabs do
-					if v.Root == WindowArgs.SelectedTab then
+					if v.Root == WindowArgs.SelectedTab and not v.Hidden then
 						v.Remote:Fire(true);
 					end;
 				end;
