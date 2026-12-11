@@ -2372,9 +2372,37 @@ function Compkiller:_Hover(Frame: Frame , OnHover: () -> any?, Release: () -> an
 end;
 
 local _translationCache = {}
+local _translationCacheOrder = {}
+local _translationCacheBytes = 0
+local TRANSLATION_CACHE_MAX_ENTRIES = 512
+local TRANSLATION_CACHE_MAX_BYTES = 256 * 1024
+local TRANSLATION_CACHE_MAX_FILE_BYTES = 2 * 1024 * 1024
 local _activeTranslations = {}
 local _targetLoc = nil
 local _saveCacheDebounce = false
+
+-- Live status text changes throughout a session; keep only a bounded recent set.
+local function CacheTranslation(key, value)
+    if type(key) ~= "string" or type(value) ~= "string" or key == "" or value == "" then return false end
+    local size = #key + #value
+    if size > TRANSLATION_CACHE_MAX_BYTES then return false end
+    local previous = _translationCache[key]
+    if previous == value then return false end
+    if previous then
+        _translationCacheBytes -= #key + #previous
+        table.remove(_translationCacheOrder, table.find(_translationCacheOrder, key))
+    end
+    while #_translationCacheOrder >= TRANSLATION_CACHE_MAX_ENTRIES
+        or _translationCacheBytes + size > TRANSLATION_CACHE_MAX_BYTES do
+        local oldest = table.remove(_translationCacheOrder, 1)
+        _translationCacheBytes -= #oldest + #_translationCache[oldest]
+        _translationCache[oldest] = nil
+    end
+    _translationCache[key] = value
+    table.insert(_translationCacheOrder, key)
+    _translationCacheBytes += size
+    return true
+end
 
 local function SaveCache()
 	if not _targetLoc then return end
@@ -2403,7 +2431,15 @@ local function LoadCache()
 		pcall(function()
 			local HttpService = game:GetService("HttpService")
 			local data = readfile("Compkiller_TransCache_" .. tostring(_targetLoc) .. ".json")
-			_translationCache = HttpService:JSONDecode(data) or {}
+            -- Older sessions may have persisted every status string ever seen.
+            if #data <= TRANSLATION_CACHE_MAX_FILE_BYTES then
+                local decoded = HttpService:JSONDecode(data)
+                if type(decoded) == "table" then
+                    for key, value in pairs(decoded) do CacheTranslation(key, value) end
+                end
+            end
+            -- Persist the accepted bounded map, never the unfiltered decoded table.
+            TriggerSaveCache()
 		end)
 	end
 end
@@ -2535,8 +2571,7 @@ local function GetTranslationSync(text, loc)
 		return text
 	end)
 	if success and result and result ~= "" and result ~= text then
-		_translationCache[key] = result
-		TriggerSaveCache()
+		if CacheTranslation(key, result) then TriggerSaveCache() end
 		return result
 	end
 	return text
@@ -2564,8 +2599,7 @@ local function AsyncTranslate(originalText, loc)
 		_activeTranslations[key] = nil
 		
 		if success and result and result ~= "" and result ~= originalText then
-			_translationCache[key] = result
-			TriggerSaveCache()
+			if CacheTranslation(key, result) then TriggerSaveCache() end
 			
 			if Compkiller and Compkiller.Windows then
 				for _, window in ipairs(Compkiller.Windows) do
